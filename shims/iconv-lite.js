@@ -1,3 +1,7 @@
+// Minimal iconv-lite replacement for Cloudflare Workers.
+// The real package loads Node stream support that breaks in the Workers bundle.
+// body-parser / raw-body only need these four functions (UTF-8 and other
+// TextDecoder encodings), so TextDecoder is used instead.
 function makeDecoder(encoding) {
   try {
     return new TextDecoder(String(encoding || 'utf-8'));
