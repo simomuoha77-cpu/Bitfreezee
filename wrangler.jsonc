@@ -4,15 +4,25 @@
   "main": "cloudflare-worker.mjs",
   "compatibility_date": "2026-12-03",
   "compatibility_flags": ["nodejs_compat"],
-  "assets": { "directory": "./public", "binding": "ASSETS" },
-  "r2_buckets": [{ "binding": "R2", "bucket_name": "bitfreezee-assets" }],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "r2_buckets": [
+    {
+      "binding": "R2",
+      "bucket_name": "bitfreezee-assets"
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "bitfreezee-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_name": "bitfreezee_db",
+      "database_id": "81403f8d-8331-4e49-b48d-aa2ec49bfdf7",
       "migrations_dir": "migrations"
     }
   ],
-  "triggers": { "crons": ["*/5 * * * *"] }
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  }
 }
