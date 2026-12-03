@@ -1,16 +1,8 @@
-import { env as cfEnv } from 'cloudflare:workers';
+import './worker-init.mjs';
 import { httpServerHandler } from 'cloudflare:node';
-import { createRequire } from 'node:module';
+import app from './server.js';
+import scheduler from './scheduler.js';
 
-// Mark runtime before loading the legacy Express app so it does not start
-// Node timers or attempt to load a local .env file.
-globalThis.__BITFREEZE_WORKER = true;
-globalThis.__BITFREEZE_D1 = cfEnv.DB;
-for (const [key, value] of Object.entries(cfEnv)) {
-  if (typeof value === 'string') process.env[key] = value;
-}
-const require = createRequire(import.meta.url);
-const app = require('./server.js');
 app.listen(3000);
 const handler = httpServerHandler({ port: 3000 });
 
@@ -28,7 +20,6 @@ export default {
   },
   async scheduled(controller, env, ctx) {
     globalThis.__BITFREEZE_D1 = env.DB;
-    const scheduler = require('./scheduler');
     ctx.waitUntil((async () => {
       await scheduler.runScheduledTasks();
     })());
