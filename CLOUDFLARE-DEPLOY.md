@@ -47,3 +47,7 @@ The Worker URL is printed by Wrangler. `/api/health` can be used as a health che
 - The legacy scheduler's Node `setInterval` loops are intentionally not started in Workers. A 5-minute Cron Trigger calls the due refresh/expiry functions.
 - The Aviator implementation currently owns live round timers in isolate memory (`setInterval` in `casino.js`). That state is not durable across Worker isolate eviction and is NOT safe for production real-money settlement until moved to a Durable Object with persistent state. Do not accept real-money bets on this migration build until that is completed and concurrency/settlement tests pass.
 - Verify every API route and external provider integration in a Cloudflare preview before switching DNS or using live balances.
+
+
+### Storage note (D1-only deployment)
+Casino game artwork is stored in the existing D1 `settings` table in small chunks. This deployment does not require an R2 bucket or an R2 binding.

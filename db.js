@@ -86,30 +86,45 @@ function getMongoStatus(){return {configured:!!globalThis.__BITFREEZE_D1,connect
 async function clearMatchOdds(matchId,days){const r=await first('SELECT match_json FROM fixtures WHERE match_id=? AND bucket=?',String(matchId),`football:${days}`);if(!r)return false;await run('UPDATE fixtures SET odds_json=NULL WHERE match_id=? AND bucket=?',String(matchId),`football:${days}`);return true;}
 async function deduplicateExistingMatches(){return 0;}
 async function expireOldMatches(){const cutoff=new Date(Date.now()-3*60*60*1000).toISOString();const r=await run("DELETE FROM fixtures WHERE json_extract(match_json,'$.status')='FINISHED' OR (json_extract(match_json,'$.utcDate') IS NOT NULL AND json_extract(match_json,'$.utcDate')<?) OR bucket GLOB '*:[34567]'",cutoff);return r.meta?.changes||0;}
+// Store casino artwork in D1 in small chunks. This avoids requiring a separately
+// provisioned R2 bucket and keeps each D1 value comfortably below row-size limits.
+const IMAGE_CHUNK_SIZE = 60000;
+const imageChunkName = (name, index) => `${name}__chunk_${String(index).padStart(5, '0')}`;
 async function getSetting(name){
   const r=await first('SELECT value_json FROM settings WHERE name=?',name);
   if(!r)return null;
   const value=parse(r.value_json);
-  if(value && value.__r2){
-    const bucket=globalThis.__BITFREEZE_R2;
-    if(!bucket)throw new Error('Cloudflare R2 binding R2 is not available');
-    const object=await bucket.get(value.__r2);
-    if(!object)return null;
-    return `data:${value.mime};base64,${Buffer.from(await object.arrayBuffer()).toString('base64')}`;
+  if(value && value.__d1_chunks){
+    const prefix=`${name}__chunk_`;
+    const chunks=await all('SELECT name,value_json FROM settings WHERE substr(name,1,?)=? ORDER BY name',prefix.length,prefix);
+    const parts=chunks.map(x=>parse(x.value_json,''));
+    if(parts.length!==Number(value.count))throw new Error(`Stored image data is incomplete for ${name}`);
+    return parts.join('');
   }
+  // Older R2-backed records cannot be read after removing the missing R2 binding.
+  if(value && value.__r2)throw new Error('This image was stored in the old R2 bucket. Upload it again in the casino settings.');
   return value;
 }
 async function setSetting(name,value){
-  let stored=value;
   if(String(name).startsWith('casino_game_image_') && typeof value==='string' && value.startsWith('data:image/')){
-    const bucket=globalThis.__BITFREEZE_R2;
-    if(!bucket)throw new Error('Cloudflare R2 binding R2 is not available for casino artwork');
     const match=value.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i);
     if(!match)throw new Error('Invalid casino artwork data URL');
-    const key=`casino-artwork/${String(name).replace('casino_game_image_','')}`;
-    await bucket.put(key,Buffer.from(match[2],'base64'),{httpMetadata:{contentType:match[1]}});
-    stored={__r2:key,mime:match[1]};
+    const previous=await first('SELECT value_json FROM settings WHERE name=?',name);
+    const old=parse(previous?.value_json,{});
+    const oldCount=Number(old?.count)||0;
+    const chunks=[];
+    for(let i=0;i<value.length;i+=IMAGE_CHUNK_SIZE)chunks.push(value.slice(i,i+IMAGE_CHUNK_SIZE));
+    const stamp=now();
+    const statements=[];
+    for(let i=0;i<Math.max(oldCount,chunks.length);i++){
+      const key=imageChunkName(name,i);
+      if(i<chunks.length) statements.push(DB().prepare('INSERT INTO settings(name,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at').bind(key,JSON.stringify(chunks[i]),stamp));
+      else statements.push(DB().prepare('DELETE FROM settings WHERE name=?').bind(key));
+    }
+    statements.push(DB().prepare('INSERT INTO settings(name,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at').bind(name,JSON.stringify({__d1_chunks:true,count:chunks.length,mime:match[1]}),stamp));
+    await DB().batch(statements);
+    return;
   }
-  await run('INSERT INTO settings(name,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at',name,JSON.stringify(stored),now());
+  await run('INSERT INTO settings(name,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at',name,JSON.stringify(value),now());
 }
 module.exports={saveFixtures,getFixtures,upsertMatchOdds,upsertBigFootballLiveData,pruneMatchesNotIn,clearMatchOdds,expireOldMatches,deduplicateExistingMatches,getApiKeys,addApiKey,isValidApiKey,revokeApiKey,getDeveloperCredentials,getDeveloperCredentialByKey,createDeveloperCredential,verifyDeveloperCredential,revokeDeveloperCredential,rotateDeveloperCredential,saveWallet,getWallet,getAllWallets,getMongoStatus,ensureMongo,getSetting,setSetting};

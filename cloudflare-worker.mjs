@@ -6,7 +6,6 @@ import { createRequire } from 'node:module';
 // Node timers or attempt to load a local .env file.
 globalThis.__BITFREEZE_WORKER = true;
 globalThis.__BITFREEZE_D1 = cfEnv.DB;
-globalThis.__BITFREEZE_R2 = cfEnv.R2;
 for (const [key, value] of Object.entries(cfEnv)) {
   if (typeof value === 'string') process.env[key] = value;
 }
@@ -18,7 +17,6 @@ const handler = httpServerHandler({ port: 3000 });
 export default {
   fetch(request, env, ctx) {
     globalThis.__BITFREEZE_D1 = env.DB;
-    globalThis.__BITFREEZE_R2 = env.R2;
     for (const [key, value] of Object.entries(env)) {
       if (typeof value === 'string') process.env[key] = value;
     }
@@ -30,7 +28,6 @@ export default {
   },
   async scheduled(controller, env, ctx) {
     globalThis.__BITFREEZE_D1 = env.DB;
-    globalThis.__BITFREEZE_R2 = env.R2;
     const scheduler = require('./scheduler');
     ctx.waitUntil((async () => {
       await scheduler.runScheduledTasks();

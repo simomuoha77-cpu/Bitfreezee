@@ -7,7 +7,7 @@
     "start": "npx wrangler dev",
     "dev": "npx wrangler dev",
     "deploy": "npx wrangler deploy",
-    "db:migrate": "npx wrangler d1 migrations apply bitfreezee-db --remote"
+    "db:migrate": "npx wrangler d1 migrations apply bitfreezee_db --remote"
   },
   "dependencies": {
     "compression": "^1.7.4",
