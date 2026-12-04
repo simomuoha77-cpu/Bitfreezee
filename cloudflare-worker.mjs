@@ -1,29 +1,37 @@
-import { env as cfEnv } from 'cloudflare:workers';
+import './worker-init.mjs';
 import { httpServerHandler } from 'cloudflare:node';
-import { createRequire } from 'node:module';
+import app from './server.js';
 
-// Mark runtime before loading the legacy Express app so it does not start
-// Node timers or attempt to load a local .env file.
-globalThis.__BITFREEZE_WORKER = true;
-globalThis.__BITFREEZE_D1 = cfEnv.DB;
-for (const [key, value] of Object.entries(cfEnv)) {
-  if (typeof value === 'string') process.env[key] = value;
-}
-const require = createRequire(import.meta.url);
-const app = require('./server.js');
 app.listen(3000);
-const handler = httpServerHandler({ port: 3000 });
+
+const server = httpServerHandler({ port: 3000 });
+const serve = typeof server === 'function'
+  ? server
+  : (request, env, ctx) => server.fetch(request, env, ctx);
 
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     globalThis.__BITFREEZE_D1 = env.DB;
+
     for (const [key, value] of Object.entries(env)) {
       if (typeof value === 'string') process.env[key] = value;
     }
-    const pathname = new URL(request.url).pathname;
-    if (!pathname.startsWith('/api/') && !pathname.startsWith('/internal/')) {
+
+    const url = new URL(request.url);
+
+    if (!url.pathname.startsWith('/api/') &&
+        !url.pathname.startsWith('/internal/')) {
       return env.ASSETS.fetch(request);
     }
-    return handler(request, env, ctx);
+
+    try {
+      return await serve(request, env, ctx);
+    } catch (e) {
+      console.error('[worker] request failed:', e?.stack || e);
+      return Response.json(
+        { success: false, message: 'Server error' },
+        { status: 500 }
+      );
+    }
   }
 };
