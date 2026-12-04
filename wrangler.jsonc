@@ -23,5 +23,6 @@
   },
   "alias": {
     "iconv-lite": "./shims/iconv-lite.js"
-  }
+  },
+  "keep_vars": true
 }
