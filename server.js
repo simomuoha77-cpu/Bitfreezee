@@ -173,6 +173,13 @@ function verifyAdminPassword(attempt) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// Prevent browsers and proxies from caching live casino round state.
+function noCacheAviator(req, res, next) {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.set('Pragma', 'no-cache');
+  next();
+}
+
 app.get('/api/casino/aviator/state', requireApiKey, noCacheAviator, (req, res) => {
   res.json({ success: true, data: casino.getPublicState('aviator', req.apiKey, extractUserToken(req)) });
 });
