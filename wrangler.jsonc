@@ -24,5 +24,7 @@
   "alias": {
     "iconv-lite": "./shims/iconv-lite.js"
   },
-  "keep_vars": true
+  "observability": {
+    "enabled": true
+  }
 }
