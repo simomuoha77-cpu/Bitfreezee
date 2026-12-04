@@ -19,9 +19,7 @@
     }
   ],
   "triggers": {
-    "crons": [
-      "*/5 * * * *"
-    ]
+    "crons": []
   },
   "alias": {
     "iconv-lite": "./shims/iconv-lite.js"

@@ -44,7 +44,7 @@
 
 const crypto = require('crypto');
 const casino = require('./casino'); // reuse the same round engine / RNG / anti-cheat timing logic
-const wallet = require('./walletClient'); // synchronous, HMAC-signed calls out to the partner's own wallet endpoints
+const wallet = require('./walletClient'); // your own D1-backed wallet
 
 // ── Games catalog ──────────────────────────────────────────────────────
 // Deliberately lists ONLY games that actually exist and actually work
@@ -273,11 +273,4 @@ async function getBalance(apiKey, userId) {
   return wallet.getBalance(apiKey, userId);
 }
 
-// registerWallet: call this once (e.g. at server startup, or from an
-// admin route backed by db.js) per partner to tell JuanAi where their
-// wallet endpoints live and what shared secret to sign requests with.
-async function registerWallet(apiKey, baseUrl, secret) {
-  await wallet.registerPartnerWallet(apiKey, baseUrl, secret);
-}
-
-module.exports = { listGames, getGame, placeBet, getBetResult, cashOut, getHistory, getBalance, registerWallet };
+module.exports = { listGames, getGame, placeBet, getBetResult, cashOut, getHistory, getBalance };

@@ -50,6 +50,7 @@ function verify(token) {
   const [userId, expiryStr, mac] = parts;
   const expiry = Number(expiryStr);
   if (!userId || !Number.isFinite(expiry)) return null;
+  if (!/^[a-f0-9]{64}$/.test(mac)) return null; // reject malformed/padded signatures outright
   if (Date.now() > expiry) return null; // expired — must be re-issued by the site's backend
   const expectedPayload = `${userId}.${expiryStr}`;
   const expectedMac = crypto.createHmac('sha256', SECRET).update(expectedPayload).digest('hex');

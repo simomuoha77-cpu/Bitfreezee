@@ -1,7 +1,6 @@
 import './worker-init.mjs';
 import { httpServerHandler } from 'cloudflare:node';
 import app from './server.js';
-import scheduler from './scheduler.js';
 
 app.listen(3000);
 const handler = httpServerHandler({ port: 3000 });
@@ -17,11 +16,5 @@ export default {
       return env.ASSETS.fetch(request);
     }
     return handler(request, env, ctx);
-  },
-  async scheduled(controller, env, ctx) {
-    globalThis.__BITFREEZE_D1 = env.DB;
-    ctx.waitUntil((async () => {
-      await scheduler.runScheduledTasks();
-    })());
   }
 };

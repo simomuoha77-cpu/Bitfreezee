@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Casino admin</title>
+<style>
+  body { margin:0; padding:16px; background:#0b0d14; color:#eef1f8; font-family:system-ui,sans-serif; }
+  h1 { font-size:20px; } h2 { font-size:16px; margin:0 0 10px; }
+  section { background:#151925; border:1px solid #232a3d; border-radius:14px; padding:14px; margin-bottom:14px; }
+  input, button, select { font:inherit; width:100%; padding:10px; margin:4px 0 8px; border-radius:10px; border:1px solid #2c3550; background:#0f1320; color:inherit; }
+  button { background:#f5b301; color:#1a1300; font-weight:700; border:0; }
+  pre { white-space:pre-wrap; word-break:break-all; font-size:13px; color:#9fe6b4; margin:6px 0 0; }
+  .row { font-size:13px; padding:6px 0; border-top:1px solid #232a3d; word-break:break-all; }
+</style>
+</head>
+<body>
+<h1>Casino admin</h1>
+<section>
+  <h2>Admin secret</h2>
+  <input id="secret" type="password" placeholder="ADMIN_SECRET" autocomplete="off">
+  <button id="save">Use this secret</button>
+</section>
+<section>
+  <h2>Add or remove balance</h2>
+  <input id="pid" placeholder="Player id (32 characters, see list below)">
+  <input id="amt" type="number" step="0.01" placeholder="Amount in KES (negative removes)">
+  <button id="adj">Apply</button>
+  <pre id="adjOut"></pre>
+</section>
+<section>
+  <h2>Players</h2>
+  <button id="load">Refresh list</button>
+  <div id="players"></div>
+</section>
+<section>
+  <h2>Game artwork</h2>
+  <select id="gid"><option value="aviator">Aviator</option><option value="jetx">JetX</option></select>
+  <input id="file" type="file" accept="image/png,image/jpeg,image/webp">
+  <button id="up">Upload (max 4 MB)</button>
+  <pre id="upOut"></pre>
+</section>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var secret = sessionStorage.getItem('adminSecret') || '';
+  $('secret').value = secret;
+  $('save').onclick = function () { secret = $('secret').value; sessionStorage.setItem('adminSecret', secret); };
+  function call(method, url, body) {
+    return fetch(url, { method: method, headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret }, body: body ? JSON.stringify(body) : undefined }).then(function (r) { return r.json(); });
+  }
+  $('adj').onclick = function () {
+    call('POST', '/internal/wallet/adjust', { playerId: $('pid').value.trim(), amount: Number($('amt').value) })
+      .then(function (d) { $('adjOut').textContent = JSON.stringify(d); });
+  };
+  $('load').onclick = function () {
+    call('GET', '/internal/players').then(function (d) {
+      var box = $('players'); box.textContent = '';
+      if (!d.success) { box.textContent = d.error || d.message || 'Failed'; return; }
+      d.players.forEach(function (p) {
+        var row = document.createElement('div'); row.className = 'row';
+        row.textContent = p.playerId + ' — KES ' + p.balance.toFixed(2);
+        row.onclick = function () { $('pid').value = p.playerId; };
+        box.appendChild(row);
+      });
+    });
+  };
+  $('up').onclick = function () {
+    var f = $('file').files[0];
+    if (!f) { $('upOut').textContent = 'Choose an image first.'; return; }
+    var rd = new FileReader();
+    rd.onload = function () {
+      call('POST', '/internal/casino/images/' + $('gid').value, { image: rd.result })
+        .then(function (d) { $('upOut').textContent = JSON.stringify(d); });
+    };
+    rd.readAsDataURL(f);
+  };
+})();
+</script>
+</body>
+</html>
