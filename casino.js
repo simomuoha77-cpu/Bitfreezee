@@ -160,7 +160,7 @@ function rollCrashPoint() {
 }
 
 function currentMultiplier(gameId) {
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   if (!round || round.status !== 'flying') return round ? round.crashPoint || 1 : 1;
   const elapsed = (Date.now() - round.startedAt) / 1000;
   // Same reasoning as tick()'s MAX_REASONABLE_FLIGHT_SEC guard: cap the
@@ -194,58 +194,42 @@ function startNewRound(gameId) {
   sessions.forEach((s, key) => { if (key.startsWith(prefix)) s.bets = { 1: null, 2: null }; });
 }
 
+// Cloudflare Workers cannot run setInterval/setTimeout at global scope, and
+// a Worker has no always-on process anyway. So the round clock is LAZY: every
+// public function calls liveRound() first, which advances the round through
+// any states whose time has already passed (waiting -> flying -> crashed ->
+// next round) based purely on Date.now(). The crash point is still rolled when
+// the round starts and never exposed before the crash, so outcomes are unchanged.
 function tick(gameId) {
-  const round = rounds.get(gameId);
-  if (!round) { startNewRound(gameId); return; }
-  if (round.status === 'waiting' && Date.now() >= round.waitEndsAt) {
-    round.status = 'flying';
-    round.startedAt = Date.now();
-  } else if (round.status === 'flying') {
-    const elapsedSec = (Date.now() - round.startedAt) / 1000;
-    // SANITY GUARD: on serverless hosts (or any host that can suspend
-    // the process when idle), this server can be asleep for anywhere from
-    // seconds to several minutes. If that happens mid-flight, the next
-    // tick() to run sees a huge elapsedSec gap all at once. The crash
-    // point itself was already rolled and committed when the round
-    // started (see rollCrashPoint() in startNewRound) — nothing here
-    // changes as a RESULT of the sleep, so this isn't a fairness issue.
-    // But without this guard, currentMultiplier() would briefly compute
-    // an astronomically large exponential value (e.g. 10^15×) before the
-    // next check below catches it, and that raw huge number could reach a
-    // polling client for one frame (this is exactly what produced the
-    // giant unreadable number a user reported seeing). Capping elapsedSec
-    // to a sane ceiling before computing anything means the round
-    // resolves as crashed at its already-decided crash point cleanly, with
-    // no intermediate garbage value ever computed or exposed.
-    const MAX_REASONABLE_FLIGHT_SEC = 120; // no legitimate crash point (max 50x) takes anywhere near this long to reach at GROWTH_RATE=0.09
-    if (elapsedSec > MAX_REASONABLE_FLIGHT_SEC) {
+  if (!rounds.get(gameId)) { startNewRound(gameId); return; }
+  for (let guard = 0; guard < 4; guard++) {
+    const round = rounds.get(gameId);
+    const now = Date.now();
+    if (round.status === 'waiting') {
+      if (now < round.waitEndsAt) return;
+      round.status = 'flying';
+      round.startedAt = round.waitEndsAt;
+    } else if (round.status === 'flying') {
+      const MAX_REASONABLE_FLIGHT_SEC = 120;
+      const elapsedSec = (now - round.startedAt) / 1000;
+      const crashSec = Math.log(round.crashPoint) / GROWTH_RATE;
+      if (elapsedSec < crashSec && elapsedSec <= MAX_REASONABLE_FLIGHT_SEC) return;
       round.status = 'crashed';
-      round.crashedAt = Date.now();
+      round.crashedAt = Math.min(now, round.startedAt + Math.min(crashSec, MAX_REASONABLE_FLIGHT_SEC) * 1000);
       const hist = historyByGame.get(gameId) || [];
       hist.unshift(round.crashPoint);
       historyByGame.set(gameId, hist.slice(0, HISTORY_LEN));
-      setTimeout(() => startNewRound(gameId), 2500);
-      return;
-    }
-    const mult = currentMultiplier(gameId);
-    if (mult >= round.crashPoint) {
-      round.status = 'crashed';
-      round.crashedAt = Date.now();
-      const hist = historyByGame.get(gameId) || [];
-      hist.unshift(round.crashPoint);
-      historyByGame.set(gameId, hist.slice(0, HISTORY_LEN));
-      setTimeout(() => startNewRound(gameId), 2500); // brief pause on the crash screen before the next round
+    } else {
+      if (now < round.crashedAt + 2500) return; // brief pause on the crash screen before the next round
+      startNewRound(gameId);
     }
   }
 }
-// Each game runs its own independent tick loop — same 150ms server clock
-// cadence as before, just once per registered game instead of once
-// globally. A slow/crashing tick for one game can't stall another's timer
-// since each interval only ever touches its own gameId's round.
-GAME_IDS.forEach(gameId => {
-  setInterval(() => tick(gameId), 150);
-  startNewRound(gameId);
-});
+
+function liveRound(gameId) {
+  tick(gameId);
+  return rounds.get(gameId);
+}
 
 // ── Public API used by server.js routes ──────────────────────────────
 // Every function takes (apiKey, signedToken, ...) — signedToken is
@@ -253,7 +237,7 @@ GAME_IDS.forEach(gameId => {
 // verified via userToken.js before ever being trusted as an identity.
 
 function getPublicState(gameId, apiKey, signedToken) {
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   const { sessionKey, verified } = resolveSessionKey(apiKey, signedToken);
   const s = getSession(gameId, sessionKey);
   const base = {
@@ -287,7 +271,7 @@ function getPublicState(gameId, apiKey, signedToken) {
 // sync.
 
 function placeBetCore(gameId, sessionKey, slot, stake) {
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   if (slot !== 1 && slot !== 2) return { success: false, message: 'Invalid bet slot' };
   if (!Number.isFinite(stake) || stake < MIN_BET) return { success: false, message: `Minimum bet is KES ${MIN_BET}` };
   if (stake > MAX_BET) return { success: false, message: `Maximum bet is KES ${MAX_BET}` };
@@ -304,7 +288,7 @@ function placeBetCore(gameId, sessionKey, slot, stake) {
 }
 
 function cashOutCore(gameId, sessionKey, slot) {
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   if (slot !== 1 && slot !== 2) return { success: false, message: 'Invalid bet slot' };
   if (!checkRateLimit(gameId, sessionKey)) return { success: false, message: 'Too many requests — slow down' };
   const s = getSession(gameId, sessionKey);
@@ -333,7 +317,7 @@ function cashOutCore(gameId, sessionKey, slot) {
 // crashed and the bet hasn't been cashed out), or { won, multiplier,
 // winAmount } once resolved.
 function checkResolution(gameId, sessionKey, slot, roundId) {
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   const s = getSession(gameId, sessionKey);
   const bet = s.bets[slot];
   // If the bet's round has moved on (a new round has started, clearing
@@ -405,7 +389,7 @@ function cashOutForSession(gameId, sessionKey, slot) {
 // clears bets on its own) and hasn't been cashed out. Gives the stake back
 // to the round's exposure counter so the cap isn't eaten by failed bets.
 function releaseBetForSession(gameId, sessionKey, slot, roundId, stake) {
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   const s = sessions.get(gameId + ':' + sessionKey);
   if (!s) return false;
   const bet = s.bets[slot];
@@ -422,7 +406,7 @@ function getPlayersView(gameId) {
   // session is keyed by verified user id or by API key fallback. Filtered
   // to this gameId's sessions only (see the sessions Map's key format
   // above) so JetX's bet list can never leak an Aviator bet or vice versa.
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   const prefix = gameId + ':';
   const rows = [];
   sessions.forEach((s, key) => {
@@ -448,7 +432,7 @@ function getPlayersView(gameId) {
 // house-side risk data, not something end users need or should see).
 // Exposed via server.js's /internal/* routes for ops/admin monitoring.
 function getRoundExposure(gameId) {
-  const round = rounds.get(gameId);
+  const round = liveRound(gameId);
   return {
     roundId: round.id,
     status: round.status,
